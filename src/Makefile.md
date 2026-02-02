@@ -13,14 +13,12 @@ briefly discuss GNU make, but limit what's covered to things I believe will help
 you follow the makefiles in this repository. Those makefiles aren't complicated,
 so this should not be a long document.
 
-Part of the help also involved adding comments to the makefiles, but placing those
-comments exactly where I wanted sometimes triggered strange behavior that could be
-traced back to how GNU make parsed those lines in the makefiles. They were subtle
-issues that I didn't notice for a long time, but when I did I was quite surprised
-because I've used GNU make for decades now. The discussion of the behavior in the
-[Comment Problems](#comment-problems) section hopefully explains why there aren't
-any comments at the end of makefile lines that also include GNU make instructions
-(like variable assignments).
+Part of the help also involved adding comments to the makefiles, but placing them
+exactly where I wanted sometimes triggered strange behavior that could be traced
+back to how GNU make parsed those lines in the makefiles. They were subtle issues
+that I didn't notice for a long time, but when I did I was surprised because I've
+used GNU make for decades. Take a look at [Comment Problems](#comment-problems)
+for more details.
 
 ### The Manual
 
@@ -36,11 +34,6 @@ quotes from the manual that was available on 11/10/25 (i.e., Edition 0.77 for GN
 make version 4.4.1).
 
 ### The SHELL Variable
-
-My first encounter with make probably happened in 1981, and the version I used was
-undoubtedly was a direct descendant of AT&T's original implementation. At that time
-GNU and POSIX didn't stand for anything and there was no doubt what was meant when
-the "shell" was mentioned.
 
 For most of the 1980s shell code in makefiles was handed to the Bourne shell, but
 today GNU make lets makefiles pick their preferred "shell" by pointing at it using
@@ -58,9 +51,9 @@ it support?
 
 They're all legitimate questions that you usually can't answer when you're writing
 a makefile, particularly if it's going to be used on systems you don't control. So
-instead of trying to point at my favorite shell, I never set SHELL in GNU makefiles
-(despite what the manual suggests in section 16.1) and instead I let GNU make pick
-the shell. After that, I follow the advice in Section 16.2 of the GNU make manual
+instead of pointing at my favorite shell, I don't set SHELL in makefiles (despite
+what the manual suggests in section 16.1) and instead I let GNU make pick a shell.
+After that, I follow the advice in Section 16.2 of the GNU make manual
 
   > Write the Makefile commands (and any shell scripts, such as configure) to
   > run under sh (both the traditional Bourne shell and the POSIX shell), not
@@ -71,7 +64,7 @@ and try to write shell code that would be accepted by a POSIX.2-1992 shell, whic
 I believe is the standard that included the $(...) command substitution syntax. If
 GNU make exists on a system then makefiles should be able to safely assume that an
 appropriate POSIX shell exists somewhere on that system - letting GNU make find it
-seems much better than using the SHELL variable.
+seems like a better strategy than using the SHELL variable.
 
 I spent many years talking to a Bourne shell, so I find it easy to do in makefiles,
 but you may not agree or even know what you can and can't say to a Bourne or POSIX
@@ -99,7 +92,7 @@ so variable names consist entirely of letters, digits, and underscores.
 GNU make also supports built-in functions (about 25 of them) that all have lowercase
 names and are called using a syntax that could be mistaken for a variable reference.
 To avoid that confusion and potential collisions with built-in function names, all
-variables defined in these makefiles avoid lowercase letters in their names.
+variables defined in these makefiles also avoid lowercase letters in their names.
 
 ### Setting Variables
 
@@ -151,14 +144,14 @@ and how it's supposed to be done (recipe). Prerequisites and the recipe can be e
 but targets can't be. If a rule doesn't have any prerequisites make always runs its
 recipe; if a rule doesn't have a recipe make lets you there's nothing to do - before
 it actually does nothing. Eliminating that complaint is why rules in these makefiles
-that don't do any real work always contain a one shell line comment that explains why
+that don't do any real work always contain a one line shell comment that explains why
 the comment is there.
 
 The GNU make manual discusses all three components in great detail. Identifying and
 understanding a rule's targets and prerequisites isn't particularly difficult, so my
 plan is to ignore them and instead focus on how to decipher the makefile recipes that
 you'll find in this repository. Recipes end up as shell code that does the real work,
-so if you can read them you have a decent chance of understanding what a makefile is
+so if you can parse them you have a decent chance of understanding what a makefile is
 trying to do.
 
 ### Recipes
