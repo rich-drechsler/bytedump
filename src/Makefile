@@ -72,7 +72,7 @@
 #
 #    validate - builds and then validates each of the bytedump applications named
 #               in SRCDIRS. Uses shellcheck on bash scripts, jdeps on jar files,
-#		and pyflakes3 on python files.
+#               and pyflakes3 on python files.
 #
 
 ####################
