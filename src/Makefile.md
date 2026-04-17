@@ -20,6 +20,16 @@ that I didn't notice for a long time, but when I did I was surprised because I'v
 used GNU make for decades. Take a look at [Comment Problems](#comment-problems)
 for more details.
 
+## What's Next?
+
+There's clearly a bunch missing from this document, so send a short email to
+
+    bytedump.rich.drechsler@gmail.com
+
+if you think it could be useful and if there's some interest I'll gladly continue
+working on it. Right now I plan on reading every suggestion, but I probably won't
+respond to each email.
+
 ### The Manual
 
 The GNU make manual, which can be found at the URL
@@ -222,8 +232,10 @@ it's handed to the shell. Both programs (GNU make and the shell) support comment
 that start with a '#' character and continue to the end of the line, but a comment
 in a makefile that ends with an unescaped backslash is continued on the next line.
 
-It's a difference between make and shell comments that's documented in the manual,
-and isn't something that's used in any of the makefiles in this repository.
+It's a strange difference between make and shell comments that's documented in the
+manual, and isn't something that's used in any of the makefiles in this repository.
+Apparently it originated in AT&T's original version of make, so it was included in
+in POSIX standard for make, and as a result it ended up in GNU make.
 
 ### Comment Problems
 

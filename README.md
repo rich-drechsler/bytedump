@@ -1,6 +1,6 @@
 ## ByteDump
 
-Right now, what you'll in this repository are Java, bash, and Python implementations
+Right now, what you'll find in this repository are Java, bash, and Python versions
 of a program that can be used to dump the bytes in a file. My purpose here isn't to
 convince anyone to use the existing programs. Instead, I wrote them to hopefully be
 useful source code resources for programmers. They accept the same (non-debugging)
@@ -10,7 +10,7 @@ They're extensively commented and might be worth a look if you're familiar with 
 perhaps just curious about) Java, bash, Python, or even GNU make.
 
 The development and testing was done on Linux. The bash version was written first,
-uploaded to GitHub as a standalone application in 2024, and was moved into to this
+uploaded to GitHub as a standalone application in 2024, and was moved into this
 repository on July 29 2025, along with the new Java implementation of bytedump. The
 initial Python program was created by Gemini 3.0 Pro (with a little coaching from
 me) and that version was added to this repository on Dec 23 2025. Since then every
@@ -18,16 +18,23 @@ commit on my Linux system was pushed to this repository, primarily because I wan
 to make sure everyone could track the gradual evolution of Gemini's original Python
 program into the version that's currently available.
 
-There's some code cleanup left and a bunch of missing or incomplete documentation
-that really needs to be addressed. I'll probably work on all of it slowly over the
-next month or two, and after that work is finished I'll decide about implementing
-bytedump in another programming language. There have been lots of clones of this
-repository, but I have no idea how to translate GitHub clone counts into interest,
-so consider visiting
+## What's Next?
 
-    https://github.com/rich-drechsler/bytedump/issues/2
+There's lots more I could tackle here, like implementing bytedump in more languages,
+(e.g., C, Go, or Rust) and finishing all of the Markdown documentation files, but I
+have no idea whether there's any real interest. My original goal was to be finished
+with the obvious outstanding work by the end of March 2026, but unexpected issues
+got in the way in early February 2026 and I'm only now (4/17/26) finding some time
+to spend on programming projects.
 
-and leaving a reaction and/or comment if you want me to tackle another language.
+If you want to push me in a particular direction (in this repository) send a short
+email to
+
+    bytedump.rich.drechsler@gmail.com
+
+and if there's interest I'll gladly continue working on this stuff, otherwise I'll
+probably move on to other things. Right now I plan on reading every suggestion, but
+I probably won't respond to each email.
 
 ### Directories
 
