@@ -54,7 +54,7 @@ use POSIX qw(setlocale LC_ALL);
 # Program information.
 #
 
-our $PROGRAM_VERSION = "0.1";
+our $PROGRAM_VERSION = "0.9";
 our $PROGRAM_DESCRIPTION = "Perl reproduction of the bytedump program";
 our $PROGRAM_COPYRIGHT = "Copyright (C) 2026 Richard L. Drechsler (https://github.com/rich-drechsler/bytedump)";
 our $PROGRAM_LICENSE = "SPDX-License-Identifier: MIT";
