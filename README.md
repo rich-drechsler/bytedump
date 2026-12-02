@@ -1,60 +1,52 @@
 ## ByteDump
 
-Right now, what you'll find in this repository are Java, bash, and Python versions
-of a program that can be used to dump the bytes in a file. My purpose here isn't to
+What you'll find in this repository are Bash, Java, Perl, and Python versions of
+a program that can be used to dump the bytes in a file. My purpose here isn't to
 convince anyone to use the existing programs. Instead, I wrote them to hopefully be
 useful source code resources for programmers. They accept the same (non-debugging)
 command line options, generate identical output, and if you look at the source code
-I'm pretty sure you'll notice quite a bit of similarity across the three versions.
-They're extensively commented and might be worth a look if you're familiar with (or
-perhaps just curious about) Java, bash, Python, or even GNU make.
+I'm pretty sure you'll notice quite a bit of similarity across the four versions.
+They might be worth a look if you're familiar with (or perhaps just curious about)
+Bash, Java, Perl, Python, or even GNU make.
 
-The development and testing was done on Linux. The bash version was written first,
+The development and testing was done on Linux. The Bash version was written first,
 uploaded to GitHub as a standalone application in 2024, and was moved into this
 repository on July 29 2025, along with the new Java implementation of bytedump. The
 initial Python program was created by Gemini 3.0 Pro (with a little coaching from
 me) and that version was added to this repository on Dec 23 2025. Since then every
 commit on my Linux system was pushed to this repository, primarily because I wanted
 to make sure everyone could track the gradual evolution of Gemini's original Python
-program into the version that's currently available.
+program into the version that's currently available. The Perl version was generated
+by Gemini 4 Neon and added to this repository in December 2026.
 
 ## What's Next?
 
-There's lots more I could tackle here, like implementing bytedump in more languages,
-(e.g., C, Go, or Rust) and finishing all of the Markdown documentation files, but I
-have no idea whether there's any real interest. My original goal was to be finished
-with the obvious outstanding work by the end of March 2026, but unexpected issues
-got in the way in early February 2026 and I'm only now (4/17/26) finding some time
-to spend on programming projects.
-
-If you want to push me in a particular direction (in this repository) send a short
-email to
-
-    bytedump.rich.drechsler@gmail.com
-
-and if there's interest I'll gladly continue working on this stuff, otherwise I'll
-probably move on to other things. Right now I plan on reading every suggestion, but
-I probably won't respond to each email.
+There's lots more I could tackle here, like implementing bytedump in more languages
+(e.g., C, Go, or Rust) and finishing all of the Markdown documentation files. Gemini
+4 Neon has proved itself so capable during the Perl development that I expect more
+language implementations will be added in the near future (perhaps in early 2027).
 
 ### Directories
 
 You'll find the following directories in this repository:
 
            src - the top level source directory
-      src/bash - source code for the bash version of bytedump
+      src/bash - source code for the Bash version of bytedump
       src/java - source code for the Java version of bytedump
+      src/perl - source code for the Perl version of bytedump
     src/python - source code for the Python version of bytedump
          image - the default installation directory
 
 Implementations in any additional languages will be stored in directories that, just
-like the bash, Java, and Python versions, identify the language.
+like the Bash, Java, Perl, and Python versions, identify the language.
 
 ### Makefiles
 
 The makefiles
 
-      src/bash/Makefile - manages the bash version of bytedump
+      src/bash/Makefile - manages the Bash version of bytedump
       src/java/Makefile - manages the Java version of bytedump
+      src/perl/Makefile - manages the Perl version of bytedump
     src/python/Makefile - manages the Python version of bytedump
            src/Makefile - manages all of the bytedump implementations
 
@@ -130,23 +122,26 @@ the files that I think might be most interesting and/or easiest come first.
 
     src/java/launcher_template.sh
         Bash script that "launches" a Java application - I believe it's a decent
-        example of what bash really should be used for.
+        example of what Bash really should be used for.
 
     src/java/ByteDump.java
-        The Java bytedump version - it "resembles" the bash version.
+        The Java bytedump version - it "resembles" the Bash version.
 
     src/python/bytedump-python.py
-        The Python bytedump version - modified from Gemini's original program
+        The Python bytedump version - modified from Gemini's original program.
+
+    src/perl/bytedump-perl.pl
+        The Perl bytedump version - modified from Gemini's original program.
 
     src/bash/bytedump-bash.sh
-        The bash bytedump version - it's a big file with lots of comments.
+        The Bash bytedump version - it's a big file with lots of comments.
 
-The bash version is, without a doubt, the toughest read and it was easily the most
+The Bash version is, without a doubt, the toughest read and it was easily the most
 challenging to write. More than half the lines in the script are comments that I hope
 help anyone who decides to take a closer look at the source code. Many of the comments
-try to explain what I was thinking when I wrote portions of the bash script, so if you
-don't agree with my thoughts you won't have to waste time deciphering chunks of bash
+try to explain what I was thinking when I wrote portions of the Bash script, so if you
+don't agree with my thoughts you won't have to waste time deciphering chunks of Bash
 code just to decide the author really was crazy. There really are enough comments,
 particularly at the start of `bytedump-bash.sh`, that you probably can make that
-decision without looking at any bash code.
+decision without looking at any Bash code.
 

@@ -15,21 +15,21 @@ The most interesting source code files probably are
     StringTo.java
     launcher_template.sh
 
-If you want to compare the Java and bash implementations, take a close look at
+If you want to compare the Java and Bash implementations, take a close look at
 
     ByteDump.java
     Terminator.java
 
-and I think you'll see some similarity to the bash version
+and I think you'll see some similarity to the Bash version
 
     ../bash/bytedump-bash.sh
 
-The bash script named launcher_template.sh is also interesting, but you probably
+The Bash script named launcher_template.sh is also interesting, but you probably
 need to look at the Makefile to see how it's used to build the
 
     bytedump-java
 
-bash script that launches the Java version of bytedump.
+Bash script that launches the Java version of bytedump.
 
 ### Building The Java Version
 
@@ -41,7 +41,7 @@ or equivalently
 
     make all
 
-and you'll end up with a bash script named bytedump-java that you use to run the
+and you'll end up with a Bash script named bytedump-java that you use to run the
 Java version. Type
 
     ./bytedump-java --help
@@ -51,6 +51,6 @@ or
     ./bytedump-java --help | less
 
 to see the help documentation (or just read the ByteDump.help file). The Java and
-bash versions recognize the same (non-debugging) options and as far as I can tell
+Bash versions recognize the same (non-debugging) options and as far as I can tell
 they produce identical dumps.
 

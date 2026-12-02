@@ -1,6 +1,6 @@
 ## GNU Make
 
-This is a tiny repository that could easily be built any way you choose - even by
+This is a small repository that could easily be built any way you choose - even by
 hand. I picked GNU make because I'm comfortable using it and primarily interested
 in building the different programs on Linux systems. Make is old technology, and
 I suspect most active programmers will want some help with it.
@@ -19,16 +19,6 @@ back to how GNU make parsed those lines in the makefiles. They were subtle issue
 that I didn't notice for a long time, but when I did I was surprised because I've
 used GNU make for decades. Take a look at [Comment Problems](#comment-problems)
 for more details.
-
-## What's Next?
-
-There's clearly a bunch missing from this document, so send a short email to
-
-    bytedump.rich.drechsler@gmail.com
-
-if you think it could be useful and if there's some interest I'll gladly continue
-working on it. Right now I plan on reading every suggestion, but I probably won't
-respond to each email.
 
 ### The Manual
 
@@ -203,13 +193,6 @@ sections, but at this point I think it might be worthwhile if you tried to menta
 partition the recipe in this directory's makefile. Don't try to understand what the
 lines are doing - just look at the last character on each line and count the number
 of groups.
-
-
-This partitioning into disjoint groups makes no changes to the recipe, but instead
-just organizes it into lines that are preprocessed together by GNU make and then
-handed to a new instance of the shell. I'll discuss preprocessing in the next few
-sections, but at this point I think it would be useful for you to take a look at
-the recipe in the makefile 
 
 #### Reading Recipes
 

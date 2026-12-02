@@ -1,5 +1,5 @@
 ##
-## A makefile for the bash implementation of the bytedump program that was written
+## A makefile for the Bash implementation of the bytedump program that was written
 ## for GNU make. Take a look at
 ##
 ##     https://www.gnu.org/software/make/manual/make.html
@@ -25,10 +25,10 @@
 ####################
 
 #
-# This makefile manages the bash version of bytedump. It understands the following
+# This makefile manages the Bash version of bytedump. It understands the following
 # targets, which currently work in every makefile in this repository:
 #
-#         all - builds the bash version of bytedump, but leaves everything in
+#         all - builds the Bash version of bytedump, but leaves everything in
 #               this directory. The executable is named bytedump-bash and it
 #               should run if you point your shell at it.
 #
@@ -67,7 +67,7 @@
 #
 #   testfiles - builds test files that might occasionally be useful.
 #
-#    validate - builds the "all" target and then checks the bash implementation of
+#    validate - builds the "all" target and then checks the Bash implementation of
 #               bytedump using shellcheck.
 #
 

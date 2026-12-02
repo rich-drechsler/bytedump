@@ -29,7 +29,7 @@
 
 #
 # This makefile can be used to manage each of the bytedump applications named in
-# the SRCDIRS variable. Each word in SCRDIRS must be the name of a directory that
+# the SRCDIRS variable. Each word in SRCDIRS must be the name of a directory that
 # contains a file named Makefile that recognizes the following targets:
 #
 #         all - build the bytedump application in each directory that's listed
@@ -72,7 +72,7 @@
 #
 #    validate - builds and then validates each of the bytedump applications named
 #               in SRCDIRS. Uses shellcheck on bash scripts, jdeps on jar files,
-#               and pyflakes3 on python files.
+#               pyflakes3 on python files, and perl -c on Perl files.
 #
 
 ####################
@@ -95,7 +95,7 @@ MAKEFLAGS := --no-print-directory
 INSTALLDIR := ../image
 INSTALL := install
 
-SRCDIRS := bash java python
+SRCDIRS := bash java perl python
 
 ####################
 #
@@ -139,7 +139,7 @@ all install clean clobber testfiles validate :
 	HERE="$${PWD}"; \
 	if [ "$@" != "install" ] || [ -d "$${INSTALLDIR}" ]; then \
 	    # \
-	    # Loops though the source directories listed in SRCDIRS and uses the makefile \
+	    # Loops through the source directories listed in SRCDIRS and uses the makefile \
 	    # in each directory to build the target. Each directory should be a language \
 	    # specific bytedump implementation with a makefile that recognizes all of the \
 	    # targets of this rule. \
