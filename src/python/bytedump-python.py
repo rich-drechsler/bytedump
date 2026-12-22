@@ -2042,7 +2042,7 @@ class ByteDump:
                     else:
                         cls.user_error("argument", delimit(optarg), "in option", delimit(arg), "is not recognized")
 
-                case "--help":
+                case "--help" | "-?":
                     cls.help()
                     Terminator.terminate()
 

@@ -3137,6 +3137,7 @@ class ByteDump {
                     break;
 
                 case "--help":
+                case "-?":
                     help();
                     Terminator.terminate();
                     break;
