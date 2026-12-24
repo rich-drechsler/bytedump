@@ -618,12 +618,17 @@ static const char *const HEX_UPPER_BYTE_MAP[256] = {
 //
 // Active mutable copies of the selected BYTE and TEXT field mapping arrays,
 // allocated during initialize4_maps() and optionally wrapped with ANSI color
-// escape sequences during initialize5_attributes(). If either pointer remains
-// NULL after initialization, that field is omitted from the dump.
+// escape sequences during initialize5_attributes(), along with precomputed
+// entry byte lengths so the dump loops can copy entries via memcpy() without
+// per-byte strlen() calls.
 //
 
 static char **byte_map = NULL;
 static char **text_map = NULL;
+static size_t byte_map_len[256];
+static size_t text_map_len[256];
+static size_t max_byte_entry_len = 0;
+static size_t max_text_entry_len = 0;
 
 //
 // Fast address formatting state initialized by initialize4_maps() and used by
@@ -869,8 +874,8 @@ dump_all_single_record(FILE *input, FILE *output);
 static void
 dump_byte_field(FILE *input, FILE *output);
 
-static void
-dump_formatted_address(int64_t address, FILE *output);
+static size_t
+dump_formatted_address(int64_t address, char *dest);
 
 static void
 dump_text_field(FILE *input, FILE *output);
@@ -1423,7 +1428,10 @@ dump_all(FILE *input, FILE *output) {
 
     char *const *bmap;
     char *const *tmap;
-    unsigned char *buffer;
+    const size_t *bmap_len;
+    const size_t *tmap_len;
+    const unsigned char *rec;
+    unsigned char *in_buffer;
     const char *addr_prefix;
     const char *byte_separator;
     const char *record_separator;
@@ -1432,17 +1440,41 @@ dump_all(FILE *input, FILE *output) {
     char *addr_suffix;
     char *byte_prefix;
     char *byte_suffix;
-    char *padding;
+    char *cursor;
+    char *out_buffer;
     char *text_prefix;
     int64_t address;
     int64_t remaining;
+    size_t addr_prefix_len;
+    size_t addr_suffix_len;
+    size_t available;
+    size_t byte_prefix_len;
+    size_t byte_sep_len;
+    size_t byte_suffix_len;
+    size_t carry;
     size_t count;
+    size_t in_cap;
     size_t index;
+    size_t len;
+    size_t max_record_bytes;
+    size_t offset;
+    size_t out_cap;
+    size_t out_len;
+    size_t pad_bytes;
     size_t pad_width;
+    size_t rec_count;
     size_t record_len;
+    size_t record_sep_len;
     size_t request;
+    size_t space;
+    size_t text_prefix_len;
+    size_t text_sep_len;
+    size_t text_suffix_len;
+    unsigned char b;
+    char sep_char;
     bool addr_enabled;
     bool byte_enabled;
+    bool done_reading;
     bool limit_reads;
     bool text_enabled;
 
@@ -1452,9 +1484,11 @@ dump_all(FILE *input, FILE *output) {
     // and column-stretching spaces directly into the field prefix and separator
     // strings before dumping begins.
     //
-    // NOTE - frequently accessed settings and pre-concatenated prefix/suffix
-    // strings are cached in local variables outside the record loop, mirroring
-    // ByteDump.java's dumpAll().
+    // NOTE - to avoid per-token stdio locking and strlen() scans across
+    // millions of records, input is read in 64 KB chunks (carrying any partial
+    // trailing record across slow pipe reads until EOF) and records are
+    // assembled directly in out_buffer via memcpy() using precomputed map entry
+    // lengths before flushing blocks with fwrite().
     //
 
     if (DUMP_record_length > 0) {
@@ -1468,12 +1502,24 @@ dump_all(FILE *input, FILE *output) {
         text_suffix = TEXT_suffix;
         record_separator = DUMP_record_separator;
 
+        addr_prefix_len = strlen(addr_prefix);
+        addr_suffix_len = strlen(addr_suffix);
+        byte_prefix_len = strlen(byte_prefix);
+        byte_sep_len = strlen(byte_separator);
+        byte_suffix_len = strlen(byte_suffix);
+        text_prefix_len = strlen(text_prefix);
+        text_sep_len = strlen(text_separator);
+        text_suffix_len = strlen(text_suffix);
+        record_sep_len = strlen(record_separator);
+
         addr_enabled = (ADDR_format != NULL && ADDR_format[0] != '\0');
         byte_enabled = (byte_map != NULL);
         text_enabled = (text_map != NULL);
 
         bmap = byte_map;
         tmap = text_map;
+        bmap_len = byte_map_len;
+        tmap_len = text_map_len;
 
         pad_width = 0;
         if (byte_enabled && BYTE_field_width > 0) {
@@ -1481,69 +1527,209 @@ dump_all(FILE *input, FILE *output) {
         }
 
         record_len = (size_t)DUMP_record_length;
-        buffer = xmalloc(record_len);
+
+        in_cap = (DUMP_input_maxbuf > 0) ? (size_t)DUMP_input_maxbuf : 65536U;
+        if (in_cap < 65536U) {
+            in_cap = 65536U;
+        }
+        if (in_cap < record_len) {
+            in_cap = record_len;
+        } else {
+            in_cap = (in_cap / record_len) * record_len;
+        }
+
+        max_record_bytes = 64U + record_sep_len;
+        if (addr_enabled) {
+            max_record_bytes += addr_prefix_len + (size_t)ADDR_digits + addr_suffix_len;
+        }
+        if (byte_enabled) {
+            max_record_bytes += byte_prefix_len + byte_suffix_len +
+                record_len * (max_byte_entry_len + byte_sep_len + pad_width);
+        }
+        if (text_enabled) {
+            max_record_bytes += text_prefix_len + text_suffix_len +
+                record_len * (max_text_entry_len + text_sep_len);
+        }
+
+        out_cap = 65536U;
+        if (out_cap < max_record_bytes * 2U) {
+            out_cap = max_record_bytes * 2U;
+        }
+
+        in_buffer = xmalloc(in_cap);
+        out_buffer = xmalloc(out_cap);
+        out_len = 0;
+        carry = 0;
+
         address = DUMP_output_start;
         limit_reads = (DUMP_input_read > 0);
         remaining = DUMP_input_read;
 
         while (true) {
+            space = in_cap - carry;
             if (limit_reads) {
                 if (remaining <= 0) {
-                    break;
+                    count = 0;
+                } else {
+                    request = (remaining < (int64_t)space) ? (size_t)remaining : space;
+                    count = fread(in_buffer + carry, 1, request, input);
+                    remaining -= (int64_t)count;
                 }
-                request = (remaining < (int64_t)record_len) ? (size_t)remaining : record_len;
             } else {
-                request = record_len;
+                count = fread(in_buffer + carry, 1, space, input);
             }
 
-            count = fread(buffer, 1, request, input);
-            if (count == 0) {
+            available = carry + count;
+            done_reading = (count == 0);
+            offset = 0;
+
+            while (offset < available) {
+                rec_count = available - offset;
+                if (rec_count < record_len) {
+                    if (!done_reading) {
+                        break;
+                    }
+                } else {
+                    rec_count = record_len;
+                }
+
+                if (out_len + max_record_bytes > out_cap) {
+                    if (fwrite(out_buffer, 1, out_len, output) != out_len) {
+                        user_error("problem writing output stream: %s", strerror(errno));
+                    }
+                    out_len = 0;
+                }
+
+                rec = in_buffer + offset;
+                cursor = out_buffer + out_len;
+
+                if (addr_enabled) {
+                    if (addr_prefix_len > 0) {
+                        memcpy(cursor, addr_prefix, addr_prefix_len);
+                        cursor += addr_prefix_len;
+                    }
+                    cursor += dump_formatted_address(address, cursor);
+                    if (addr_suffix_len > 0) {
+                        memcpy(cursor, addr_suffix, addr_suffix_len);
+                        cursor += addr_suffix_len;
+                    }
+                }
+
+                if (byte_enabled) {
+                    if (byte_prefix_len > 0) {
+                        memcpy(cursor, byte_prefix, byte_prefix_len);
+                        cursor += byte_prefix_len;
+                    }
+                    b = rec[0];
+                    len = bmap_len[b];
+                    memcpy(cursor, bmap[b], len);
+                    cursor += len;
+
+                    if (byte_sep_len == 1) {
+                        sep_char = byte_separator[0];
+                        for (index = 1; index < rec_count; index++) {
+                            *cursor++ = sep_char;
+                            b = rec[index];
+                            len = bmap_len[b];
+                            memcpy(cursor, bmap[b], len);
+                            cursor += len;
+                        }
+                    } else if (byte_sep_len > 0) {
+                        for (index = 1; index < rec_count; index++) {
+                            memcpy(cursor, byte_separator, byte_sep_len);
+                            cursor += byte_sep_len;
+                            b = rec[index];
+                            len = bmap_len[b];
+                            memcpy(cursor, bmap[b], len);
+                            cursor += len;
+                        }
+                    } else {
+                        for (index = 1; index < rec_count; index++) {
+                            b = rec[index];
+                            len = bmap_len[b];
+                            memcpy(cursor, bmap[b], len);
+                            cursor += len;
+                        }
+                    }
+
+                    if (rec_count < record_len && pad_width > 0) {
+                        //
+                        // Space-pad a short final BYTE field in WIDE layout so
+                        // the trailing TEXT field starts in the aligned column.
+                        //
+                        pad_bytes = (record_len - rec_count) * pad_width;
+                        memset(cursor, ' ', pad_bytes);
+                        cursor += pad_bytes;
+                    }
+
+                    if (byte_suffix_len > 0) {
+                        memcpy(cursor, byte_suffix, byte_suffix_len);
+                        cursor += byte_suffix_len;
+                    }
+                }
+
+                if (text_enabled) {
+                    if (text_prefix_len > 0) {
+                        memcpy(cursor, text_prefix, text_prefix_len);
+                        cursor += text_prefix_len;
+                    }
+
+                    if (text_sep_len == 0) {
+                        for (index = 0; index < rec_count; index++) {
+                            b = rec[index];
+                            len = tmap_len[b];
+                            memcpy(cursor, tmap[b], len);
+                            cursor += len;
+                        }
+                    } else {
+                        b = rec[0];
+                        len = tmap_len[b];
+                        memcpy(cursor, tmap[b], len);
+                        cursor += len;
+                        for (index = 1; index < rec_count; index++) {
+                            memcpy(cursor, text_separator, text_sep_len);
+                            cursor += text_sep_len;
+                            b = rec[index];
+                            len = tmap_len[b];
+                            memcpy(cursor, tmap[b], len);
+                            cursor += len;
+                        }
+                    }
+
+                    if (text_suffix_len > 0) {
+                        memcpy(cursor, text_suffix, text_suffix_len);
+                        cursor += text_suffix_len;
+                    }
+                }
+
+                if (record_sep_len > 0) {
+                    memcpy(cursor, record_separator, record_sep_len);
+                    cursor += record_sep_len;
+                }
+
+                out_len = (size_t)(cursor - out_buffer);
+                offset += rec_count;
+                address += (int64_t)rec_count;
+            }
+
+            if (done_reading) {
                 break;
             }
-            if (limit_reads) {
-                remaining -= (int64_t)count;
-            }
 
-            if (addr_enabled) {
-                fputs(addr_prefix, output);
-                dump_formatted_address(address, output);
-                fputs(addr_suffix, output);
+            carry = available - offset;
+            if (carry > 0 && offset > 0) {
+                memmove(in_buffer, in_buffer + offset, carry);
             }
-
-            if (byte_enabled) {
-                fputs(byte_prefix, output);
-                fputs(bmap[buffer[0]], output);
-                for (index = 1; index < count; index++) {
-                    fputs(byte_separator, output);
-                    fputs(bmap[buffer[index]], output);
-                }
-                if (count < record_len && pad_width > 0) {
-                    //
-                    // Space-pad a short final BYTE field in WIDE layout so the
-                    // trailing TEXT field still starts in the aligned column.
-                    //
-                    padding = spaces_string((int)((record_len - count) * pad_width));
-                    fputs(padding, output);
-                    free(padding);
-                }
-                fputs(byte_suffix, output);
-            }
-
-            if (text_enabled) {
-                fputs(text_prefix, output);
-                fputs(tmap[buffer[0]], output);
-                for (index = 1; index < count; index++) {
-                    fputs(text_separator, output);
-                    fputs(tmap[buffer[index]], output);
-                }
-                fputs(text_suffix, output);
-            }
-
-            fputs(record_separator, output);
-            address += (int64_t)count;
         }
 
-        free(buffer);
+        if (out_len > 0) {
+            if (fwrite(out_buffer, 1, out_len, output) != out_len) {
+                user_error("problem writing output stream: %s", strerror(errno));
+            }
+        }
+
+        free(out_buffer);
+        free(in_buffer);
         free(text_prefix);
         free(byte_suffix);
         free(byte_prefix);
@@ -1560,6 +1746,8 @@ dump_all_single_record(FILE *input, FILE *output) {
     StringBuffer text_buffer;
     char *const *bmap;
     char *const *tmap;
+    const size_t *bmap_len;
+    const size_t *tmap_len;
     unsigned char *buffer;
     const char *addr_prefix;
     const char *byte_separator;
@@ -1570,13 +1758,26 @@ dump_all_single_record(FILE *input, FILE *output) {
     char *addr_suffix;
     char *byte_prefix_init;
     char *byte_suffix;
+    char *out_buffer;
     char *text_prefix_init;
     int64_t address;
     int64_t remaining;
+    size_t addr_len;
+    size_t addr_prefix_len;
+    size_t addr_suffix_len;
+    size_t byte_sep_len;
     size_t chunk_limit;
     size_t count;
+    size_t current_byte_prefix_len;
+    size_t current_text_prefix_len;
     size_t index;
+    size_t len;
+    size_t max_item_bytes;
+    size_t out_cap;
+    size_t out_len;
     size_t request;
+    size_t text_sep_len;
+    unsigned char b;
     bool addr_enabled;
     bool buffer_text;
     bool byte_enabled;
@@ -1586,10 +1787,10 @@ dump_all_single_record(FILE *input, FILE *output) {
 
     //
     // Dumps the entire requested input stream as a single record (--length=0).
-    // When both BYTE and TEXT fields are active, BYTE output streams directly
-    // to output while TEXT output accumulates in text_buffer and prints after
+    // When both BYTE and TEXT fields are active, BYTE output streams through
+    // out_buffer while TEXT output accumulates in text_buffer and prints after
     // the BYTE field finishes; when only one of BYTE or TEXT is active, chunks
-    // stream directly to output without buffering.
+    // stream directly through out_buffer without buffering the whole file.
     //
 
     if (DUMP_record_length == 0) {
@@ -1602,8 +1803,15 @@ dump_all_single_record(FILE *input, FILE *output) {
         text_separator = TEXT_separator;
         text_suffix = TEXT_suffix;
 
+        addr_prefix_len = strlen(addr_prefix);
+        addr_suffix_len = strlen(addr_suffix);
+        byte_sep_len = strlen(byte_separator);
+        text_sep_len = strlen(text_separator);
+
         current_byte_prefix = byte_prefix_init;
+        current_byte_prefix_len = strlen(byte_prefix_init);
         current_text_prefix = text_prefix_init;
+        current_text_prefix_len = strlen(text_prefix_init);
 
         addr_enabled = (ADDR_format != NULL && ADDR_format[0] != '\0');
         byte_enabled = (byte_map != NULL);
@@ -1612,9 +1820,22 @@ dump_all_single_record(FILE *input, FILE *output) {
 
         bmap = byte_map;
         tmap = text_map;
+        bmap_len = byte_map_len;
+        tmap_len = text_map_len;
+
+        max_item_bytes = 64U + addr_prefix_len + (size_t)ADDR_digits + addr_suffix_len +
+            current_byte_prefix_len + current_text_prefix_len +
+            byte_sep_len + text_sep_len + max_byte_entry_len + max_text_entry_len;
+
+        out_cap = 65536U;
+        if (out_cap < max_item_bytes * 2U) {
+            out_cap = max_item_bytes * 2U;
+        }
+        out_buffer = xmalloc(out_cap);
+        out_len = 0;
 
         sb_init(&text_buffer);
-        chunk_limit = (DUMP_input_maxbuf > 0) ? (size_t)DUMP_input_maxbuf : 4096U;
+        chunk_limit = (DUMP_input_maxbuf > 0) ? (size_t)DUMP_input_maxbuf : 65536U;
         buffer = xmalloc(chunk_limit);
         address = DUMP_output_start;
         limit_reads = (DUMP_input_read > 0);
@@ -1640,50 +1861,127 @@ dump_all_single_record(FILE *input, FILE *output) {
             }
 
             if (addr_enabled) {
-                fputs(addr_prefix, output);
-                dump_formatted_address(address, output);
-                fputs(addr_suffix, output);
+                if (out_len + max_item_bytes > out_cap) {
+                    if (fwrite(out_buffer, 1, out_len, output) != out_len) {
+                        user_error("problem writing output stream: %s", strerror(errno));
+                    }
+                    out_len = 0;
+                }
+                if (addr_prefix_len > 0) {
+                    memcpy(out_buffer + out_len, addr_prefix, addr_prefix_len);
+                    out_len += addr_prefix_len;
+                }
+                addr_len = dump_formatted_address(address, out_buffer + out_len);
+                out_len += addr_len;
+                if (addr_suffix_len > 0) {
+                    memcpy(out_buffer + out_len, addr_suffix, addr_suffix_len);
+                    out_len += addr_suffix_len;
+                }
                 addr_enabled = false;
             }
 
             if (byte_enabled) {
-                fputs(current_byte_prefix, output);
-                fputs(bmap[buffer[0]], output);
+                if (out_len + current_byte_prefix_len + max_byte_entry_len > out_cap) {
+                    if (fwrite(out_buffer, 1, out_len, output) != out_len) {
+                        user_error("problem writing output stream: %s", strerror(errno));
+                    }
+                    out_len = 0;
+                }
+                if (current_byte_prefix_len > 0) {
+                    memcpy(out_buffer + out_len, current_byte_prefix, current_byte_prefix_len);
+                    out_len += current_byte_prefix_len;
+                }
+                b = buffer[0];
+                len = bmap_len[b];
+                memcpy(out_buffer + out_len, bmap[b], len);
+                out_len += len;
+
                 for (index = 1; index < count; index++) {
-                    fputs(byte_separator, output);
-                    fputs(bmap[buffer[index]], output);
+                    if (out_len + byte_sep_len + max_byte_entry_len > out_cap) {
+                        if (fwrite(out_buffer, 1, out_len, output) != out_len) {
+                            user_error("problem writing output stream: %s", strerror(errno));
+                        }
+                        out_len = 0;
+                    }
+                    if (byte_sep_len > 0) {
+                        memcpy(out_buffer + out_len, byte_separator, byte_sep_len);
+                        out_len += byte_sep_len;
+                    }
+                    b = buffer[index];
+                    len = bmap_len[b];
+                    memcpy(out_buffer + out_len, bmap[b], len);
+                    out_len += len;
                 }
                 current_byte_prefix = byte_separator;
+                current_byte_prefix_len = byte_sep_len;
             }
 
             if (text_enabled) {
                 if (buffer_text) {
-                    sb_append(&text_buffer, current_text_prefix);
-                    sb_append(&text_buffer, tmap[buffer[0]]);
+                    sb_append_n(&text_buffer, current_text_prefix, current_text_prefix_len);
+                    b = buffer[0];
+                    sb_append_n(&text_buffer, tmap[b], tmap_len[b]);
                     for (index = 1; index < count; index++) {
-                        sb_append(&text_buffer, text_separator);
-                        sb_append(&text_buffer, tmap[buffer[index]]);
+                        if (text_sep_len > 0) {
+                            sb_append_n(&text_buffer, text_separator, text_sep_len);
+                        }
+                        b = buffer[index];
+                        sb_append_n(&text_buffer, tmap[b], tmap_len[b]);
                     }
                 } else {
-                    fputs(current_text_prefix, output);
-                    fputs(tmap[buffer[0]], output);
+                    if (out_len + current_text_prefix_len + max_text_entry_len > out_cap) {
+                        if (fwrite(out_buffer, 1, out_len, output) != out_len) {
+                            user_error("problem writing output stream: %s", strerror(errno));
+                        }
+                        out_len = 0;
+                    }
+                    if (current_text_prefix_len > 0) {
+                        memcpy(out_buffer + out_len, current_text_prefix, current_text_prefix_len);
+                        out_len += current_text_prefix_len;
+                    }
+                    b = buffer[0];
+                    len = tmap_len[b];
+                    memcpy(out_buffer + out_len, tmap[b], len);
+                    out_len += len;
+
                     for (index = 1; index < count; index++) {
-                        fputs(text_separator, output);
-                        fputs(tmap[buffer[index]], output);
+                        if (out_len + text_sep_len + max_text_entry_len > out_cap) {
+                            if (fwrite(out_buffer, 1, out_len, output) != out_len) {
+                                user_error("problem writing output stream: %s", strerror(errno));
+                            }
+                            out_len = 0;
+                        }
+                        if (text_sep_len > 0) {
+                            memcpy(out_buffer + out_len, text_separator, text_sep_len);
+                            out_len += text_sep_len;
+                        }
+                        b = buffer[index];
+                        len = tmap_len[b];
+                        memcpy(out_buffer + out_len, tmap[b], len);
+                        out_len += len;
                     }
                 }
                 current_text_prefix = text_separator;
+                current_text_prefix_len = text_sep_len;
             }
 
             looped = true;
+        }
+
+        if (out_len > 0) {
+            if (fwrite(out_buffer, 1, out_len, output) != out_len) {
+                user_error("problem writing output stream: %s", strerror(errno));
+            }
         }
 
         if (looped) {
             if (byte_enabled) {
                 fputs(byte_suffix, output);
                 if (text_enabled) {
-                    if (text_buffer.data != NULL) {
-                        fwrite(text_buffer.data, 1, text_buffer.length, output);
+                    if (text_buffer.data != NULL && text_buffer.length > 0) {
+                        if (fwrite(text_buffer.data, 1, text_buffer.length, output) != text_buffer.length) {
+                            user_error("problem writing output stream: %s", strerror(errno));
+                        }
                     }
                     fputs(text_suffix, output);
                 }
@@ -1695,6 +1993,7 @@ dump_all_single_record(FILE *input, FILE *output) {
 
         sb_free(&text_buffer);
         free(buffer);
+        free(out_buffer);
         free(text_prefix_init);
         free(byte_suffix);
         free(byte_prefix_init);
@@ -1709,16 +2008,38 @@ static void
 dump_byte_field(FILE *input, FILE *output) {
 
     char *const *bmap;
-    unsigned char *buffer;
+    const size_t *bmap_len;
+    const unsigned char *rec;
+    unsigned char *in_buffer;
     const char *byte_separator;
     const char *record_separator;
     char *byte_prefix;
     char *byte_suffix;
+    char *cursor;
+    char *out_buffer;
     int64_t remaining;
+    size_t available;
+    size_t byte_prefix_len;
+    size_t byte_sep_len;
+    size_t byte_suffix_len;
+    size_t carry;
     size_t count;
+    size_t in_cap;
     size_t index;
+    size_t len;
+    size_t max_record_bytes;
+    size_t offset;
+    size_t out_cap;
+    size_t out_len;
+    size_t rec_count;
     size_t record_len;
+    size_t record_sep_len;
     size_t request;
+    size_t space;
+    unsigned char b;
+    char sep_char;
+    bool complex_fmt;
+    bool done_reading;
     bool limit_reads;
 
     //
@@ -1729,74 +2050,164 @@ dump_byte_field(FILE *input, FILE *output) {
     if (DUMP_record_length > 0) {
         if (byte_map != NULL) {
             bmap = byte_map;
+            bmap_len = byte_map_len;
             record_len = (size_t)DUMP_record_length;
-            buffer = xmalloc(record_len);
+
+            complex_fmt = (BYTE_separator[0] != '\0' || BYTE_prefix[0] != '\0' ||
+                           BYTE_indent[0] != '\0' || BYTE_suffix[0] != '\0');
+
+            byte_prefix = xasprintf("%s%s", BYTE_indent, BYTE_prefix);
+            byte_separator = BYTE_separator;
+            byte_suffix = xasprintf("%s%s", BYTE_suffix, DUMP_record_separator);
+            record_separator = DUMP_record_separator;
+
+            byte_prefix_len = strlen(byte_prefix);
+            byte_sep_len = strlen(byte_separator);
+            byte_suffix_len = strlen(byte_suffix);
+            record_sep_len = strlen(record_separator);
+
+            in_cap = (DUMP_input_maxbuf > 0) ? (size_t)DUMP_input_maxbuf : 65536U;
+            if (in_cap < 65536U) {
+                in_cap = 65536U;
+            }
+            if (in_cap < record_len) {
+                in_cap = record_len;
+            } else {
+                in_cap = (in_cap / record_len) * record_len;
+            }
+
+            max_record_bytes = byte_prefix_len + byte_suffix_len + record_sep_len +
+                record_len * (max_byte_entry_len + byte_sep_len);
+
+            out_cap = 65536U;
+            if (out_cap < max_record_bytes * 2U) {
+                out_cap = max_record_bytes * 2U;
+            }
+
+            in_buffer = xmalloc(in_cap);
+            out_buffer = xmalloc(out_cap);
+            out_len = 0;
+            carry = 0;
+
             limit_reads = (DUMP_input_read > 0);
             remaining = DUMP_input_read;
 
-            if (BYTE_separator[0] != '\0' || BYTE_prefix[0] != '\0' ||
-                BYTE_indent[0] != '\0' || BYTE_suffix[0] != '\0') {
-                byte_prefix = xasprintf("%s%s", BYTE_indent, BYTE_prefix);
-                byte_separator = BYTE_separator;
-                byte_suffix = xasprintf("%s%s", BYTE_suffix, DUMP_record_separator);
-
-                while (true) {
-                    if (limit_reads) {
-                        if (remaining <= 0) {
-                            break;
-                        }
-                        request = (remaining < (int64_t)record_len) ? (size_t)remaining : record_len;
+            while (true) {
+                space = in_cap - carry;
+                if (limit_reads) {
+                    if (remaining <= 0) {
+                        count = 0;
                     } else {
-                        request = record_len;
-                    }
-
-                    count = fread(buffer, 1, request, input);
-                    if (count == 0) {
-                        break;
-                    }
-                    if (limit_reads) {
+                        request = (remaining < (int64_t)space) ? (size_t)remaining : space;
+                        count = fread(in_buffer + carry, 1, request, input);
                         remaining -= (int64_t)count;
                     }
-
-                    fputs(byte_prefix, output);
-                    fputs(bmap[buffer[0]], output);
-                    for (index = 1; index < count; index++) {
-                        fputs(byte_separator, output);
-                        fputs(bmap[buffer[index]], output);
-                    }
-                    fputs(byte_suffix, output);
+                } else {
+                    count = fread(in_buffer + carry, 1, space, input);
                 }
 
-                free(byte_suffix);
-                free(byte_prefix);
-            } else {
-                record_separator = DUMP_record_separator;
-                while (true) {
-                    if (limit_reads) {
-                        if (remaining <= 0) {
+                available = carry + count;
+                done_reading = (count == 0);
+                offset = 0;
+
+                while (offset < available) {
+                    rec_count = available - offset;
+                    if (rec_count < record_len) {
+                        if (!done_reading) {
                             break;
                         }
-                        request = (remaining < (int64_t)record_len) ? (size_t)remaining : record_len;
                     } else {
-                        request = record_len;
+                        rec_count = record_len;
                     }
 
-                    count = fread(buffer, 1, request, input);
-                    if (count == 0) {
-                        break;
-                    }
-                    if (limit_reads) {
-                        remaining -= (int64_t)count;
+                    if (out_len + max_record_bytes > out_cap) {
+                        if (fwrite(out_buffer, 1, out_len, output) != out_len) {
+                            user_error("problem writing output stream: %s", strerror(errno));
+                        }
+                        out_len = 0;
                     }
 
-                    for (index = 0; index < count; index++) {
-                        fputs(bmap[buffer[index]], output);
+                    rec = in_buffer + offset;
+                    cursor = out_buffer + out_len;
+
+                    if (complex_fmt) {
+                        if (byte_prefix_len > 0) {
+                            memcpy(cursor, byte_prefix, byte_prefix_len);
+                            cursor += byte_prefix_len;
+                        }
+                        b = rec[0];
+                        len = bmap_len[b];
+                        memcpy(cursor, bmap[b], len);
+                        cursor += len;
+
+                        if (byte_sep_len == 1) {
+                            sep_char = byte_separator[0];
+                            for (index = 1; index < rec_count; index++) {
+                                *cursor++ = sep_char;
+                                b = rec[index];
+                                len = bmap_len[b];
+                                memcpy(cursor, bmap[b], len);
+                                cursor += len;
+                            }
+                        } else if (byte_sep_len > 0) {
+                            for (index = 1; index < rec_count; index++) {
+                                memcpy(cursor, byte_separator, byte_sep_len);
+                                cursor += byte_sep_len;
+                                b = rec[index];
+                                len = bmap_len[b];
+                                memcpy(cursor, bmap[b], len);
+                                cursor += len;
+                            }
+                        } else {
+                            for (index = 1; index < rec_count; index++) {
+                                b = rec[index];
+                                len = bmap_len[b];
+                                memcpy(cursor, bmap[b], len);
+                                cursor += len;
+                            }
+                        }
+
+                        if (byte_suffix_len > 0) {
+                            memcpy(cursor, byte_suffix, byte_suffix_len);
+                            cursor += byte_suffix_len;
+                        }
+                    } else {
+                        for (index = 0; index < rec_count; index++) {
+                            b = rec[index];
+                            len = bmap_len[b];
+                            memcpy(cursor, bmap[b], len);
+                            cursor += len;
+                        }
+                        if (record_sep_len > 0) {
+                            memcpy(cursor, record_separator, record_sep_len);
+                            cursor += record_sep_len;
+                        }
                     }
-                    fputs(record_separator, output);
+
+                    out_len = (size_t)(cursor - out_buffer);
+                    offset += rec_count;
+                }
+
+                if (done_reading) {
+                    break;
+                }
+
+                carry = available - offset;
+                if (carry > 0 && offset > 0) {
+                    memmove(in_buffer, in_buffer + offset, carry);
                 }
             }
 
-            free(buffer);
+            if (out_len > 0) {
+                if (fwrite(out_buffer, 1, out_len, output) != out_len) {
+                    user_error("problem writing output stream: %s", strerror(errno));
+                }
+            }
+
+            free(out_buffer);
+            free(in_buffer);
+            free(byte_suffix);
+            free(byte_prefix);
         } else {
             internal_error("byte mapping array has not been initialized");
         }
@@ -1806,29 +2217,30 @@ dump_byte_field(FILE *input, FILE *output) {
 }
 
 
-static void
-dump_formatted_address(int64_t address, FILE *output) {
+static size_t
+dump_formatted_address(int64_t address, char *dest) {
 
-    char stack_buffer[128];
-    char *heap_buffer;
-    char *target_buffer;
     uint64_t uaddr;
     size_t index;
     size_t length;
     size_t offset;
     size_t target_size;
+    size_t written_len;
     int written;
     bool zero_pad;
 
     //
-    // Formats a record address directly into pre-padded addr_buffer from least
-    // significant digit to most significant digit, avoiding snprintf() parsing
-    // overhead on every record (mirroring Java's dumpFormattedAddress()).
+    // Formats a record address into pre-padded addr_buffer from least
+    // significant digit to most significant digit and copies the result into
+    // dest, avoiding snprintf() format-parsing overhead on every record
+    // (mirroring Java's dumpFormattedAddress()).
     //
     // NOTE - passing --debug=addresses leaves addr_map NULL and forces the
     // snprintf() branch below so the two approaches can be benchmarked directly
     // on large files (e.g., with --length=16 or --length=1).
     //
+
+    written_len = 0;
 
     if (addr_map != NULL && address >= 0) {
         length = addr_buffer_length;
@@ -1856,30 +2268,25 @@ dump_formatted_address(int64_t address, FILE *output) {
             }
 
             if (offset < index) {
-                fwrite(addr_buffer + offset, 1, (size_t)ADDR_digits, output);
+                written_len = (size_t)ADDR_digits;
+                memcpy(dest, addr_buffer + offset, written_len);
             } else {
-                fwrite(addr_buffer + index, 1, length - index, output);
+                written_len = length - index;
+                memcpy(dest, addr_buffer + index, written_len);
             }
         } else {
             addr_buffer[length - 1] = '0';
-            fwrite(addr_buffer + offset, 1, (size_t)ADDR_digits, output);
+            written_len = (size_t)ADDR_digits;
+            memcpy(dest, addr_buffer + offset, written_len);
         }
     } else {
         target_size = (size_t)ADDR_digits + 32U;
-        if (target_size <= sizeof(stack_buffer)) {
-            target_buffer = stack_buffer;
-            target_size = sizeof(stack_buffer);
-            heap_buffer = NULL;
-        } else {
-            heap_buffer = xmalloc(target_size);
-            target_buffer = heap_buffer;
-        }
-
         zero_pad = (ADDR_padding[0] == '0');
         uaddr = (uint64_t)address;
+
         if (ADDR_radix == 8) {
             written = snprintf(
-                target_buffer,
+                dest,
                 target_size,
                 zero_pad ? "%0*" PRIo64 : "%*" PRIo64,
                 ADDR_digits,
@@ -1887,7 +2294,7 @@ dump_formatted_address(int64_t address, FILE *output) {
             );
         } else if (ADDR_radix == 10) {
             written = snprintf(
-                target_buffer,
+                dest,
                 target_size,
                 zero_pad ? "%0*" PRId64 : "%*" PRId64,
                 ADDR_digits,
@@ -1896,7 +2303,7 @@ dump_formatted_address(int64_t address, FILE *output) {
         } else if (ADDR_radix == 16) {
             if (strcmp(ADDR_output, "HEX-UPPER") == 0) {
                 written = snprintf(
-                    target_buffer,
+                    dest,
                     target_size,
                     zero_pad ? "%0*" PRIX64 : "%*" PRIX64,
                     ADDR_digits,
@@ -1904,7 +2311,7 @@ dump_formatted_address(int64_t address, FILE *output) {
                 );
             } else {
                 written = snprintf(
-                    target_buffer,
+                    dest,
                     target_size,
                     zero_pad ? "%0*" PRIx64 : "%*" PRIx64,
                     ADDR_digits,
@@ -1912,15 +2319,16 @@ dump_formatted_address(int64_t address, FILE *output) {
                 );
             }
         } else {
-            free(heap_buffer);
+            written = 0;
             internal_error("radix %s has not been implemented", delimit_int(ADDR_radix));
         }
 
         if (written > 0) {
-            fwrite(target_buffer, 1, (size_t)written, output);
+            written_len = (size_t)written;
         }
-        free(heap_buffer);
     }
+
+    return(written_len);
 }
 
 
@@ -1928,16 +2336,37 @@ static void
 dump_text_field(FILE *input, FILE *output) {
 
     char *const *tmap;
-    unsigned char *buffer;
+    const size_t *tmap_len;
+    const unsigned char *rec;
+    unsigned char *in_buffer;
     const char *record_separator;
     const char *text_separator;
+    char *cursor;
+    char *out_buffer;
     char *text_prefix;
     char *text_suffix;
     int64_t remaining;
+    size_t available;
+    size_t carry;
     size_t count;
+    size_t in_cap;
     size_t index;
+    size_t len;
+    size_t max_record_bytes;
+    size_t offset;
+    size_t out_cap;
+    size_t out_len;
+    size_t rec_count;
     size_t record_len;
+    size_t record_sep_len;
     size_t request;
+    size_t space;
+    size_t text_prefix_len;
+    size_t text_sep_len;
+    size_t text_suffix_len;
+    unsigned char b;
+    bool complex_fmt;
+    bool done_reading;
     bool limit_reads;
 
     //
@@ -1948,74 +2377,155 @@ dump_text_field(FILE *input, FILE *output) {
     if (DUMP_record_length > 0) {
         if (text_map != NULL) {
             tmap = text_map;
+            tmap_len = text_map_len;
             record_len = (size_t)DUMP_record_length;
-            buffer = xmalloc(record_len);
+
+            complex_fmt = (TEXT_separator[0] != '\0' || TEXT_prefix[0] != '\0' ||
+                           TEXT_indent[0] != '\0' || TEXT_suffix[0] != '\0');
+
+            text_prefix = xasprintf("%s%s", TEXT_indent, TEXT_prefix);
+            text_separator = TEXT_separator;
+            text_suffix = xasprintf("%s%s", TEXT_suffix, DUMP_record_separator);
+            record_separator = DUMP_record_separator;
+
+            text_prefix_len = strlen(text_prefix);
+            text_sep_len = strlen(text_separator);
+            text_suffix_len = strlen(text_suffix);
+            record_sep_len = strlen(record_separator);
+
+            in_cap = (DUMP_input_maxbuf > 0) ? (size_t)DUMP_input_maxbuf : 65536U;
+            if (in_cap < 65536U) {
+                in_cap = 65536U;
+            }
+            if (in_cap < record_len) {
+                in_cap = record_len;
+            } else {
+                in_cap = (in_cap / record_len) * record_len;
+            }
+
+            max_record_bytes = text_prefix_len + text_suffix_len + record_sep_len +
+                record_len * (max_text_entry_len + text_sep_len);
+
+            out_cap = 65536U;
+            if (out_cap < max_record_bytes * 2U) {
+                out_cap = max_record_bytes * 2U;
+            }
+
+            in_buffer = xmalloc(in_cap);
+            out_buffer = xmalloc(out_cap);
+            out_len = 0;
+            carry = 0;
+
             limit_reads = (DUMP_input_read > 0);
             remaining = DUMP_input_read;
 
-            if (TEXT_separator[0] != '\0' || TEXT_prefix[0] != '\0' ||
-                TEXT_indent[0] != '\0' || TEXT_suffix[0] != '\0') {
-                text_prefix = xasprintf("%s%s", TEXT_indent, TEXT_prefix);
-                text_separator = TEXT_separator;
-                text_suffix = xasprintf("%s%s", TEXT_suffix, DUMP_record_separator);
-
-                while (true) {
-                    if (limit_reads) {
-                        if (remaining <= 0) {
-                            break;
-                        }
-                        request = (remaining < (int64_t)record_len) ? (size_t)remaining : record_len;
+            while (true) {
+                space = in_cap - carry;
+                if (limit_reads) {
+                    if (remaining <= 0) {
+                        count = 0;
                     } else {
-                        request = record_len;
-                    }
-
-                    count = fread(buffer, 1, request, input);
-                    if (count == 0) {
-                        break;
-                    }
-                    if (limit_reads) {
+                        request = (remaining < (int64_t)space) ? (size_t)remaining : space;
+                        count = fread(in_buffer + carry, 1, request, input);
                         remaining -= (int64_t)count;
                     }
-
-                    fputs(text_prefix, output);
-                    fputs(tmap[buffer[0]], output);
-                    for (index = 1; index < count; index++) {
-                        fputs(text_separator, output);
-                        fputs(tmap[buffer[index]], output);
-                    }
-                    fputs(text_suffix, output);
+                } else {
+                    count = fread(in_buffer + carry, 1, space, input);
                 }
 
-                free(text_suffix);
-                free(text_prefix);
-            } else {
-                record_separator = DUMP_record_separator;
-                while (true) {
-                    if (limit_reads) {
-                        if (remaining <= 0) {
+                available = carry + count;
+                done_reading = (count == 0);
+                offset = 0;
+
+                while (offset < available) {
+                    rec_count = available - offset;
+                    if (rec_count < record_len) {
+                        if (!done_reading) {
                             break;
                         }
-                        request = (remaining < (int64_t)record_len) ? (size_t)remaining : record_len;
                     } else {
-                        request = record_len;
+                        rec_count = record_len;
                     }
 
-                    count = fread(buffer, 1, request, input);
-                    if (count == 0) {
-                        break;
-                    }
-                    if (limit_reads) {
-                        remaining -= (int64_t)count;
+                    if (out_len + max_record_bytes > out_cap) {
+                        if (fwrite(out_buffer, 1, out_len, output) != out_len) {
+                            user_error("problem writing output stream: %s", strerror(errno));
+                        }
+                        out_len = 0;
                     }
 
-                    for (index = 0; index < count; index++) {
-                        fputs(tmap[buffer[index]], output);
+                    rec = in_buffer + offset;
+                    cursor = out_buffer + out_len;
+
+                    if (complex_fmt) {
+                        if (text_prefix_len > 0) {
+                            memcpy(cursor, text_prefix, text_prefix_len);
+                            cursor += text_prefix_len;
+                        }
+
+                        if (text_sep_len == 0) {
+                            for (index = 0; index < rec_count; index++) {
+                                b = rec[index];
+                                len = tmap_len[b];
+                                memcpy(cursor, tmap[b], len);
+                                cursor += len;
+                            }
+                        } else {
+                            b = rec[0];
+                            len = tmap_len[b];
+                            memcpy(cursor, tmap[b], len);
+                            cursor += len;
+                            for (index = 1; index < rec_count; index++) {
+                                memcpy(cursor, text_separator, text_sep_len);
+                                cursor += text_sep_len;
+                                b = rec[index];
+                                len = tmap_len[b];
+                                memcpy(cursor, tmap[b], len);
+                                cursor += len;
+                            }
+                        }
+
+                        if (text_suffix_len > 0) {
+                            memcpy(cursor, text_suffix, text_suffix_len);
+                            cursor += text_suffix_len;
+                        }
+                    } else {
+                        for (index = 0; index < rec_count; index++) {
+                            b = rec[index];
+                            len = tmap_len[b];
+                            memcpy(cursor, tmap[b], len);
+                            cursor += len;
+                        }
+                        if (record_sep_len > 0) {
+                            memcpy(cursor, record_separator, record_sep_len);
+                            cursor += record_sep_len;
+                        }
                     }
-                    fputs(record_separator, output);
+
+                    out_len = (size_t)(cursor - out_buffer);
+                    offset += rec_count;
+                }
+
+                if (done_reading) {
+                    break;
+                }
+
+                carry = available - offset;
+                if (carry > 0 && offset > 0) {
+                    memmove(in_buffer, in_buffer + offset, carry);
                 }
             }
 
-            free(buffer);
+            if (out_len > 0) {
+                if (fwrite(out_buffer, 1, out_len, output) != out_len) {
+                    user_error("problem writing output stream: %s", strerror(errno));
+                }
+            }
+
+            free(out_buffer);
+            free(in_buffer);
+            free(text_suffix);
+            free(text_prefix);
         } else {
             internal_error("text mapping array has not been initialized");
         }
@@ -2344,16 +2854,21 @@ initialize4_maps(void) {
     const char *const *source_text_map;
     const char *element;
     char *encoded;
-    uint32_t codepoint;
+    size_t entry_len;
     size_t index;
+    uint32_t codepoint;
     char padding_char;
 
     //
     // Materializes mutable copies of the active BYTE and TEXT mapping arrays
     // (expanding "\\uXXXX" entries into the user's active locale encoding or
     // replacing unencodable entries as a whole with TEXT_unexpanded_string),
-    // and initializes addr_map and addr_buffer for dump_formatted_address().
+    // records precomputed entry byte lengths, and initializes addr_map and
+    // addr_buffer for dump_formatted_address().
     //
+
+    max_byte_entry_len = 0;
+    max_text_entry_len = 0;
 
     if (BYTE_map[0] != '\0') {
         if (strcmp(BYTE_map, "BINARY_BYTE_MAP") == 0) {
@@ -2374,6 +2889,11 @@ initialize4_maps(void) {
         byte_map = xcalloc(256, sizeof(*byte_map));
         for (index = 0; index < 256; index++) {
             byte_map[index] = xstrdup(source_byte_map[index]);
+            entry_len = strlen(byte_map[index]);
+            byte_map_len[index] = entry_len;
+            if (entry_len > max_byte_entry_len) {
+                max_byte_entry_len = entry_len;
+            }
         }
     }
 
@@ -2409,6 +2929,12 @@ initialize4_maps(void) {
                 }
             } else {
                 text_map[index] = xstrdup(element);
+            }
+
+            entry_len = strlen(text_map[index]);
+            text_map_len[index] = entry_len;
+            if (entry_len > max_text_entry_len) {
+                max_text_entry_len = entry_len;
             }
         }
 
@@ -2451,6 +2977,8 @@ initialize5_attributes(void) {
     RegexManager manager;
     char **byte_table;
     char **field_map;
+    size_t *field_map_len;
+    size_t *max_entry_len;
     const char *field;
     const char *key;
     const char *layer;
@@ -2459,15 +2987,16 @@ initialize5_attributes(void) {
     char *lookup_key;
     char *wrapped;
     size_t slot_index;
+    size_t wrapped_len;
     int index;
     int last;
 
     //
     // Surrounds entries in the active BYTE and TEXT field mapping arrays with
     // the ANSI escape sequences selected by foreground and background command
-    // line options. Baking escape sequences directly into byte_map and
-    // text_map once during initialization keeps the dump loops free of per-byte
-    // color branching.
+    // line options, updating the cached entry byte lengths in parallel. Baking
+    // escape sequences directly into byte_map and text_map once during
+    // initialization keeps the dump loops free of per-byte color branching.
     //
 
     regex_init(&manager);
@@ -2484,7 +3013,16 @@ initialize5_attributes(void) {
             if (regex_matched(&manager, key, "^(BYTE|TEXT)_(.+)$")) {
                 field = regex_group(&manager, 1);
                 layer = regex_group(&manager, 2);
-                field_map = (strcmp(field, "BYTE") == 0) ? byte_map : text_map;
+                if (strcmp(field, "BYTE") == 0) {
+                    field_map = byte_map;
+                    field_map_len = byte_map_len;
+                    max_entry_len = &max_byte_entry_len;
+                } else {
+                    field_map = text_map;
+                    field_map_len = text_map_len;
+                    max_entry_len = &max_text_entry_len;
+                }
+
                 if (field_map != NULL) {
                     for (index = 0; index < ATTRIBUTE_TABLE_SIZE; index++) {
                         if (index <= last && byte_table[index] != NULL) {
@@ -2495,6 +3033,11 @@ initialize5_attributes(void) {
                                 wrapped = xasprintf("%s%s%s", prefix, field_map[index], suffix);
                                 free(field_map[index]);
                                 field_map[index] = wrapped;
+                                wrapped_len = strlen(wrapped);
+                                field_map_len[index] = wrapped_len;
+                                if (wrapped_len > *max_entry_len) {
+                                    *max_entry_len = wrapped_len;
+                                }
                             }
                         }
                     }
