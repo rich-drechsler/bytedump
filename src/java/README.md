@@ -1,56 +1,33 @@
 ## Bytedump - Java Version
 
-The Java version works and I'm satisfied with it, but I'm not at all happy with
-the state of the documentation (mostly comments in Java files and the makefile).
-My guess is I'll be able to finish all of the documentation by early September.
-Until then, expect frequent updates.
+This Java version of bytedump was written by hand (without any AI assistance)
+and added to this repository in July 2025 alongside the original Bash script.
+It was the first translation of the Bash implementation and is where I worked
+out the vague constraint that the source code "resemble" the Bash script
+closely enough that understanding one implementation would help you follow the
+other, while producing identical dumps for documented command line options.
 
-### Interesting Files
+Unlike the Bash script, this version reads raw bytes directly and generates
+every dump itself without relying on `xxd` or any other external program, so
+it's fast and quite competitive on large files. Because it replaced Bash's
+string-based associative arrays with typed variables and direct I/O while
+preserving the overall workflow, it also ended up serving as the primary
+structural model for the Python, Perl, and C versions that Gemini generated
+later.
 
-The most interesting source code files probably are
+None of the Java files use a package statement, which keeps everything in a
+single flat directory. A few files in this directory that might be worth a
+look are
 
     ByteDump.java
     RegexManager.java
     Terminator.java
-    StringTo.java
     launcher_template.sh
 
-If you want to compare the Java and Bash implementations, take a close look at
-
-    ByteDump.java
-    Terminator.java
-
-and I think you'll see some similarity to the Bash version
-
-    ../bash/bytedump-bash.sh
-
-The Bash script named launcher_template.sh is also interesting, but you probably
-need to look at the Makefile to see how it's used to build the
-
-    bytedump-java
-
-Bash script that launches the Java version of bytedump.
-
-### Building The Java Version
-
-Type
-
-    make
-
-or equivalently
-
-    make all
-
-and you'll end up with a Bash script named bytedump-java that you use to run the
-Java version. Type
-
-    ./bytedump-java --help
-
-or
-
-    ./bytedump-java --help | less
-
-to see the help documentation (or just read the ByteDump.help file). The Java and
-Bash versions recognize the same (non-debugging) options and as far as I can tell
-they produce identical dumps.
+`RegexManager.java` and `Terminator.java` were written to smooth out
+structural differences between Java and Bash regular expression matching and
+error handling, and both could be useful in unrelated Java applications. The
+Bash script `launcher_template.sh` is used to build the `bytedump-java`
+wrapper and is probably a much better example of what Bash really should be
+used for than `bytedump-bash.sh`.
 
