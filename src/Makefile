@@ -72,7 +72,8 @@
 #
 #    validate - builds and then validates each of the bytedump applications named
 #               in SRCDIRS. Uses shellcheck on bash scripts, jdeps on jar files,
-#               pyflakes3 on python files, and perl -c on Perl files.
+#               pyflakes3 on python files, perl -c on Perl files, and gcc -Werror
+#               on C files.
 #
 
 ####################
@@ -95,7 +96,7 @@ MAKEFLAGS := --no-print-directory
 INSTALLDIR := ../image
 INSTALL := install
 
-SRCDIRS := bash java perl python
+SRCDIRS := bash c java perl python
 
 ####################
 #
