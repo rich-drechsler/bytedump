@@ -80,7 +80,7 @@
 // Program information.
 //
 
-static const char *PROGRAM_VERSION = "0.1";
+static const char *PROGRAM_VERSION = "0.9";
 static const char *PROGRAM_DESCRIPTION = "C reproduction of the Java bytedump program";
 static const char *PROGRAM_COPYRIGHT = "Copyright (C) 2026 Richard L. Drechsler (https://github.com/rich-drechsler/bytedump)";
 static const char *PROGRAM_LICENSE = "SPDX-License-Identifier: MIT";
