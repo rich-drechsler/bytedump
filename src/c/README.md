@@ -17,8 +17,10 @@ fast - even faster than xxd on large files.
 
 There was an earlier try a few weeks ago with Gemini 4 Neon that I wasn't
 particularly happy with, along with a false start that got too verbose, before
-settling on the chat that built this version. The final Gemini chat turned out
-reasonably well and isn't hard to follow - take a look at
+settling on the chat that built this version. Once things got rolling, the
+final chat probably took about two or three hours, with most of that time
+spent waiting while I was away from the keyboard. I think the chat turned out
+reasonably well and isn't too hard to follow - take a look at
 
     https://gemini.google.com/share/fe9a0ab2ef8fd52fc9b8e8ec60e07a35
 
