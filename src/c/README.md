@@ -9,11 +9,11 @@ only documented options are used).
 
 Like the Java version, this C implementation splits the regular expression
 wrapper, low-level support routines, and help text into separate files so
-bytedump-c.c stays focused on the core dump workflow. At this point I haven't
-spent much time going through all of the C source code and comments, but what
-I've seen is very reasonable and I don't expect major changes. Every dump I've
-tried has matched the other versions, and the compiled executable is really
-fast - even faster than xxd on large files.
+`bytedump-c.c` stays focused on the core dump workflow. At this point I
+haven't spent much time going through all of the C source code and comments,
+but what I've seen is very reasonable and I don't expect major changes. Every
+dump I've tried has matched the other versions, and the compiled executable is
+really fast - even faster than `xxd` on large files.
 
 There was an earlier try a few weeks ago with Gemini 4 Neon that I wasn't
 particularly happy with, along with a false start that got too verbose, before
